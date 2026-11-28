@@ -158,8 +158,14 @@ jobs:
             echo "::error::Falta el secreto SONAR_TOKEN (Settings > Secrets and variables > Actions)."
             exit 1
           fi
+      # El plan Free de SonarCloud solo analiza main y los pull requests. En otras ramas
+      # (develop, demo/*) el quality gate se aplica cuando se abre el PR hacia main.
+      - name: Rama sin analisis SonarCloud (plan Free)
+        if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main'
+        run: echo "::notice::SonarCloud (plan Free) solo analiza main y PRs; el quality gate se evalua en el PR hacia main."
       # qualitygate.wait=true: el paso espera el veredicto del quality gate y falla si es ERROR
       - name: Analisis SonarCloud + quality gate
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         run: >
           mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
           -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=300
