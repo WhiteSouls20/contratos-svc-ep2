@@ -112,6 +112,14 @@
             <artifactId>micrometer-registry-prometheus</artifactId>
             <scope>runtime</scope>
         </dependency>
+        <!-- EP3 / IE6 - FALLA INYECTADA A PROPOSITO (rama demo/freno-cve, NO se fusiona).
+             commons-text 1.9 tiene CVE-2022-42889 (Text4Shell, CRITICA, corregida en 1.10.0).
+             La auditoria (trivy, P2) y Snyk deben detectarla y frenar el pipeline. -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-text</artifactId>
+            <version>1.9</version>
+        </dependency>
     </dependencies>
 
     <build>
