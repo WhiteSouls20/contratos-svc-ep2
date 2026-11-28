@@ -70,9 +70,8 @@ jobs:
         run: |
           GF_PASS=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
           export GF_PASS
-          pip install --quiet --upgrade playwright
-          python -m playwright install --with-deps chromium >/dev/null
-          cat > /tmp/capturas.py <<'PY'
+          # Imagen oficial de Playwright (Python + Chromium ya instalados): sin pip install en el runner
+          cat > capturas.py <<'PY'
           import os, time
           from playwright.sync_api import sync_playwright
           out = "docs/evidencias"
@@ -101,7 +100,9 @@ jobs:
               pg.screenshot(path=f"{out}/prometheus-alertas.png", full_page=True)
               b.close()
           PY
-          python /tmp/capturas.py
+          docker run --rm --network host -e GF_USER -e GF_PASS -v "$PWD:/w" -w /w \
+            mcr.microsoft.com/playwright/python:v1.49.1-noble python capturas.py
+          rm -f capturas.py
           ls -la docs/evidencias
 
       - name: Guardar capturas en la rama
