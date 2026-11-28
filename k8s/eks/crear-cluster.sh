@@ -45,5 +45,29 @@ fi
 echo "Esperando nodos (5 min aprox.)..."
 aws eks wait nodegroup-active --cluster-name "$CLUSTER" --nodegroup-name nodos --region "$REGION"
 
+# Learner Lab apaga las EC2 al cerrar la sesion y no las vuelve a encender:
+# se encienden los nodos detenidos del cluster para que vuelvan a registrarse.
+aws ec2 describe-instances --region "$REGION" \
+  --filters "Name=tag:eks:cluster-name,Values=$CLUSTER" \
+  --query 'Reservations[].Instances[].[InstanceId,State.Name]' --output text || true
+IDS=$(aws ec2 describe-instances --region "$REGION" \
+  --filters "Name=tag:eks:cluster-name,Values=$CLUSTER" "Name=instance-state-name,Values=stopped,stopping" \
+  --query 'Reservations[].Instances[].InstanceId' --output text)
+if [ -n "$IDS" ]; then
+  echo "Encendiendo nodos detenidos: $IDS"
+  aws ec2 wait instance-stopped --region "$REGION" --instance-ids $IDS || true
+  # shellcheck disable=SC2086
+  aws ec2 start-instances --region "$REGION" --instance-ids $IDS >/dev/null
+  # shellcheck disable=SC2086
+  aws ec2 wait instance-running --region "$REGION" --instance-ids $IDS
+fi
+
 aws eks update-kubeconfig --name "$CLUSTER" --region "$REGION"
+echo "Esperando que al menos 2 nodos queden Ready..."
+for _ in $(seq 1 40); do
+  listos=$(kubectl get nodes --no-headers 2>/dev/null | grep -c " Ready" || true)
+  [ "${listos:-0}" -ge 2 ] && break
+  sleep 15
+done
 kubectl get nodes -o wide
+[ "${listos:-0}" -ge 2 ] || { echo "::error::Los nodos no quedaron Ready"; exit 1; }
