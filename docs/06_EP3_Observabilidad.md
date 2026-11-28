@@ -57,6 +57,10 @@ Configuración versionada: [`application.yml`](../src/main/resources/application
 | Trazabilidad | anotaciones `app.duoc.cl/git-sha`, `app.duoc.cl/pipeline-run`, `app.duoc.cl/desplegado-por` y `kubectl rollout history` |
 | Observabilidad | namespace `monitoring` del **mismo cluster**: Prometheus, Alertmanager, Grafana, Loki + Promtail, Pushgateway (Helm, instalado por el pipeline) |
 
+Al iniciar cada sesión del Learner Lab: *Start Lab* → actualizar los secretos `AWS_*` → *Infraestructura EKS › crear*. El script reemplaza los nodos que el lab apagó (al volver a encenderse no se reincorporan al cluster) y espera a que queden `Ready`.
+
+Evidencia: [estado del cluster](evidencias/estado-cluster.md), [targets de Prometheus](evidencias/prometheus-targets.png), [alertas](evidencias/prometheus-alertas.png), [datasources de Grafana](evidencias/grafana-datasources.png), [pipeline de `main` con aprobación](evidencias/pipeline-main-verde.jpg).
+
 Acceso a Grafana (la clave la genera el pipeline y queda en un Secret, no en el repo):
 
 ```bash
@@ -100,16 +104,16 @@ Paneles adicionales: réplicas disponibles, disponibilidad 24 h, latencia p95 y 
 
 ### 5.2 Panel → decisión → acción (ejemplos reales del proyecto)
 
-Completar con capturas y datos reales de **su** cluster:
+La columna de datos se completó con lo observado en el cluster el 28-11-2026 ([captura del dashboard](evidencias/grafana-dashboard.png)). Las columnas de decisión y acción las completan los integrantes.
 
 | Panel / alerta | Umbral configurado | Lo que se observó (dato real) | Decisión | Acción tomada |
 |---|---|---|---|---|
-| CPU usada (% del límite) | 60% naranja · 80% rojo (alerta 10 min) | ✍️ | ✍️ | ✍️ (p. ej. revisar HPA `k8s/hpa.yaml`) |
-| Memoria por pod / Heap JVM | límite 512Mi · heap 85% | ✍️ | ✍️ | ✍️ |
-| Errores 5xx (%) | 1% naranja · 5% rojo | ✍️ | ✍️ | ✍️ (p. ej. `kubectl rollout undo`) |
-| Cobertura de pruebas | gate de JaCoCo en 100% | ✍️ | ✍️ | ✍️ |
-| Tiempo de despliegue | 300 s naranja · 600 s rojo | ✍️ | ✍️ | ✍️ |
-| Disponibilidad / réplicas | < 2 réplicas naranja | ✍️ | ✍️ | ✍️ |
+| CPU usada (% del límite) | 60% naranja · 80% rojo (alerta 10 min) | 1,0% del límite; HPA en 1%/70% con 2 réplicas (28-11-2026) | ✍️ | ✍️ (p. ej. revisar HPA `k8s/hpa.yaml`) |
+| Memoria por pod / Heap JVM | límite 512Mi · heap 85% | ~265 MiB de 512 MiB por pod; heap entre 36 y 56 MiB | ✍️ | ✍️ |
+| Errores 5xx (%) | 1% naranja · 5% rojo | 0,00% de 5xx; respuestas 200, 201 y 404 (las 404 son la prueba con id inexistente) | ✍️ | ✍️ (p. ej. `kubectl rollout undo`) |
+| Cobertura de pruebas | gate de JaCoCo en 100% | 100,0% en el commit desplegado `1eb30ea` | ✍️ | ✍️ |
+| Tiempo de despliegue | 300 s naranja · 600 s rojo | 257 s (4,28 min) en el run 46195427266 | ✍️ | ✍️ |
+| Disponibilidad / réplicas | < 2 réplicas naranja | 2 réplicas disponibles; latencia p95 ~5 ms (12,5 ms al arrancar); targets 2/2 UP | ✍️ | ✍️ |
 
 ## 6. IE5 — Cumplimiento en 3 vías
 

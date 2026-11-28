@@ -1,0 +1,114 @@
+name: Evidencias EP3 (capturas del cluster)
+
+# Saca capturas de Grafana y Prometheus desde el cluster EKS con un navegador headless
+# y las guarda en docs/evidencias/ de la misma rama. Se ejecuta al hacer push a evidencias/**.
+on:
+  push:
+    branches: ["evidencias/**"]
+    paths: [".github/workflows/evidencias.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  capturas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      CLUSTER_NAME: ${{ vars.EKS_CLUSTER || 'contratos-eks' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Conectar al cluster y guardar estado
+        run: |
+          aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+          mkdir -p docs/evidencias
+          {
+            echo "# Estado del cluster ($(date -u +%Y-%m-%dT%H:%MZ))"
+            echo '```'
+            kubectl get nodes -o wide
+            echo
+            kubectl -n contratos get deploy,pods,svc,hpa -o wide
+            echo
+            kubectl -n contratos rollout history deployment/contratos-svc
+            echo
+            kubectl -n contratos get deployment contratos-svc -o jsonpath='{.metadata.annotations}' ; echo
+            echo
+            kubectl -n monitoring get pods
+            echo
+            kubectl get servicemonitor,prometheusrule -A
+            echo '```'
+          } | sed -E 's/[0-9]{12}/<cuenta>/g' > docs/evidencias/estado-cluster.md
+          cat docs/evidencias/estado-cluster.md
+
+      - name: Port-forward y trafico de prueba
+        run: |
+          kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80 >/dev/null 2>&1 &
+          kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090:9090 >/dev/null 2>&1 &
+          kubectl -n contratos port-forward svc/contratos-svc 8080:80 >/dev/null 2>&1 &
+          sleep 6
+          # Trafico durante ~2 min para que los paneles de uso y respuestas tengan datos
+          for i in $(seq 1 120); do
+            curl -s -o /dev/null http://localhost:8080/api/contratos
+            curl -s -o /dev/null http://localhost:8080/api/contratos/999999
+            curl -s -o /dev/null -X POST http://localhost:8080/api/contratos -H 'Content-Type: application/json' -d @k8s/smoke/contrato.json
+            sleep 1
+          done
+          sleep 30
+
+      - name: Capturas con navegador headless
+        env:
+          GF_USER: admin
+        run: |
+          GF_PASS=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
+          export GF_PASS
+          # Imagen oficial de Playwright (Python + Chromium ya instalados): sin pip install en el runner
+          cat > capturas.py <<'PY'
+          import os, time
+          from playwright.sync_api import sync_playwright
+          out = "docs/evidencias"
+          with sync_playwright() as p:
+              b = p.chromium.launch()
+              ctx = b.new_context(viewport={"width": 1600, "height": 1000}, locale="es-CL")
+              pg = ctx.new_page()
+              pg.goto("http://localhost:3000/login")
+              pg.fill('input[name="user"]', os.environ["GF_USER"])
+              pg.fill('input[name="password"]', os.environ["GF_PASS"])
+              pg.click('button[type="submit"]')
+              pg.wait_for_load_state("networkidle")
+              pg.set_viewport_size({"width": 1600, "height": 2600})
+              pg.goto("http://localhost:3000/d/contratos-svc?orgId=1&from=now-30m&to=now&kiosk")
+              time.sleep(20)
+              pg.screenshot(path=f"{out}/grafana-dashboard.png", full_page=True)
+              pg.set_viewport_size({"width": 1600, "height": 1000})
+              pg.goto("http://localhost:3000/connections/datasources")
+              time.sleep(5)
+              pg.screenshot(path=f"{out}/grafana-datasources.png")
+              pg.goto("http://localhost:9090/targets?search=contratos")
+              time.sleep(6)
+              pg.screenshot(path=f"{out}/prometheus-targets.png", full_page=True)
+              pg.goto("http://localhost:9090/alerts?search=Contratos")
+              time.sleep(6)
+              pg.screenshot(path=f"{out}/prometheus-alertas.png", full_page=True)
+              b.close()
+          PY
+          docker run --rm --network host -e GF_USER -e GF_PASS -v "$PWD:/w" -w /w \
+            mcr.microsoft.com/playwright/python:v1.49.1-noble python capturas.py
+          rm -f capturas.py
+          ls -la docs/evidencias
+
+      - name: Guardar capturas en la rama
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/evidencias
+          git commit -m "docs(evidencias): capturas del cluster EKS (run ${GITHUB_RUN_ID})"
+          git push
