@@ -1,0 +1,6 @@
+# EP3 / IE6 - FALLA INYECTADA A PROPOSITO (rama demo/freno-secreto, NO se fusiona).
+# Simula que alguien dejo una clave de API escrita en la configuracion.
+# El job "Auditoria de cumplimiento" (gitleaks, politica P1) debe detectarla y frenar el pipeline.
+# La clave es falsa: no corresponde a ningun servicio real.
+pagos:
+  api-key: "sk_demo_9f8a7b6c5d4e3f2a1b0c7d8e"
