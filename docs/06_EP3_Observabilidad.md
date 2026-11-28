@@ -130,10 +130,22 @@ Completar con capturas y datos reales de **su** cluster:
 
 | Rama | Falla inyectada | Gate que frena | Ejecución (evidencia) |
 |---|---|---|---|
-| `demo/freno-secreto` | Clave de API falsa en `application-demo.yml` | `audit` (gitleaks, P1) | ✍️ enlace a la ejecución en rojo |
-| `demo/freno-cve` | `log4j-core 2.14.1` (CVE-2021-44228, crítica) | `audit` (trivy, P2) y `security` (Snyk) | ✍️ enlace a la ejecución en rojo |
+| `demo/freno-secreto` | Clave de API falsa en `application-demo.yml` | `audit` (gitleaks, P1) | [run 46147278539](https://github.com/WhiteSouls20/contratos-svc-ep2/actions/runs/46147278539) |
+| `demo/freno-cve` | `commons-text 1.9` (CVE-2022-42889 "Text4Shell", crítica) | `audit` (trivy, P2) y `security` (Snyk) | [run 46147292329](https://github.com/WhiteSouls20/contratos-svc-ep2/actions/runs/46147292329) |
 
-Evidencia esperada en cada ejecución: gate en rojo, `build` / `deploy` / `deploy-eks` en **skipped**, ninguna imagen nueva en GHCR. Capturas en [`docs/evidencias/`](evidencias/).
+En ambas ejecuciones: el gate queda en rojo, `build` / `deploy` / `deploy-eks` quedan en **skipped** y no se publica imagen en GHCR. Capturas en [`docs/evidencias/`](evidencias/).
+
+### 7.1 Frenos reales (no inyectados) durante la puesta en marcha de EP3
+
+| Dónde | Gate | Qué encontró | Corrección |
+|---|---|---|---|
+| PR #23 | `security` (Snyk) | Vulnerabilidad HIGH en `spring-boot-actuator 4.1.2` | Spring Boot 4.1.3 (commit `c5e1be1`) |
+| PR #23 | `sonar` (quality gate) | Acciones de terceros sin fijar por SHA en los workflows nuevos | Fijadas por SHA (commit `20e8373`) |
+| `main` tras el merge de #23 | `sonar` (quality gate) | 9 acciones heredadas de EP2 sin SHA y `GITHUB_TOKEN` expandido dentro de `run` | PR #24 |
+
+Las imágenes de esas ejecuciones no se construyeron ni se desplegaron hasta que se corrigió cada hallazgo.
+
+> **Límite del plan Free de SonarCloud:** solo analiza `main` y los pull requests. En los push a otras ramas (`develop`, `demo/*`) el job `sonar` deja un aviso y el quality gate se aplica en el PR hacia `main` (PR #25).
 
 ## 8. Uso de IA (declaración)
 
