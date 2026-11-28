@@ -45,29 +45,30 @@ fi
 echo "Esperando nodos (5 min aprox.)..."
 aws eks wait nodegroup-active --cluster-name "$CLUSTER" --nodegroup-name nodos --region "$REGION"
 
-# Learner Lab apaga las EC2 al cerrar la sesion y no las vuelve a encender:
-# se encienden los nodos detenidos del cluster para que vuelvan a registrarse.
-aws ec2 describe-instances --region "$REGION" \
-  --filters "Name=tag:eks:cluster-name,Values=$CLUSTER" \
-  --query 'Reservations[].Instances[].[InstanceId,State.Name]' --output text || true
-IDS=$(aws ec2 describe-instances --region "$REGION" \
-  --filters "Name=tag:eks:cluster-name,Values=$CLUSTER" "Name=instance-state-name,Values=stopped,stopping" \
-  --query 'Reservations[].Instances[].InstanceId' --output text)
-if [ -n "$IDS" ]; then
-  echo "Encendiendo nodos detenidos: $IDS"
-  aws ec2 wait instance-stopped --region "$REGION" --instance-ids $IDS || true
-  # shellcheck disable=SC2086
-  aws ec2 start-instances --region "$REGION" --instance-ids $IDS >/dev/null
-  # shellcheck disable=SC2086
-  aws ec2 wait instance-running --region "$REGION" --instance-ids $IDS
-fi
-
 aws eks update-kubeconfig --name "$CLUSTER" --region "$REGION"
+
+esperar_nodos() { # $1 = intentos de 15 s
+  for _ in $(seq 1 "$1"); do
+    listos=$(kubectl get nodes --no-headers 2>/dev/null | grep -c " Ready" || true)
+    [ "${listos:-0}" -ge 2 ] && return 0
+    sleep 15
+  done
+  return 1
+}
+
 echo "Esperando que al menos 2 nodos queden Ready..."
-for _ in $(seq 1 40); do
-  listos=$(kubectl get nodes --no-headers 2>/dev/null | grep -c " Ready" || true)
-  [ "${listos:-0}" -ge 2 ] && break
-  sleep 15
-done
+if ! esperar_nodos 8; then
+  # Learner Lab apaga las EC2 al cerrar la sesion; al volver a encenderse no se reincorporan
+  # al cluster. Los nodos no guardan estado: se terminan y el Auto Scaling del nodegroup
+  # crea instancias nuevas que si se registran.
+  IDS=$(aws ec2 describe-instances --region "$REGION" \
+    --filters "Name=tag:eks:cluster-name,Values=$CLUSTER" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+    --query 'Reservations[].Instances[].InstanceId' --output text)
+  if [ -n "$IDS" ]; then
+    echo "Nodos sin registrar, se reemplazan: $IDS"
+    # shellcheck disable=SC2086
+    aws ec2 terminate-instances --region "$REGION" --instance-ids $IDS >/dev/null
+  fi
+  esperar_nodos 48 || { kubectl get nodes -o wide; echo "::error::Los nodos no quedaron Ready"; exit 1; }
+fi
 kubectl get nodes -o wide
-[ "${listos:-0}" -ge 2 ] || { echo "::error::Los nodos no quedaron Ready"; exit 1; }
