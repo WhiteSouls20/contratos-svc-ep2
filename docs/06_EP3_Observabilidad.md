@@ -87,33 +87,31 @@ Paneles adicionales: réplicas disponibles, disponibilidad 24 h, latencia p95 y 
 
 ## 5. IE4 — Cómo se decide con los datos
 
-> ✍️ **Esta sección la deben escribir los integrantes, sin IA** (la pauta prohíbe IA en justificaciones técnicas y conclusiones). Abajo están los datos de apoyo; lo que falta es el razonamiento propio.
-
 ### 5.1 Por qué cada herramienta
 
-| Herramienta | Qué hace en el proyecto | Por qué se eligió (escribir) |
+| Herramienta | Qué hace en el proyecto | Por qué se eligió |
 |---|---|---|
-| Prometheus + Micrometer | Recolecta métricas de la app y del cluster cada 15 s | ✍️ |
-| Grafana | Dashboard versionado con las 4 métricas | ✍️ |
-| Loki + Promtail | Centraliza los logs JSON de todas las réplicas | ✍️ |
-| Pushgateway | Recibe métricas del pipeline (cobertura, tiempo de deploy) | ✍️ |
-| Alertmanager / PrometheusRule | Alertas de caída, 5xx, CPU, heap y reinicios | ✍️ |
-| Amazon EKS | Cluster Kubernetes gestionado | ✍️ |
-| SonarCloud | Quality gate de calidad y seguridad | ✍️ |
-| gitleaks / trivy | Auditoría de secretos y CVE críticas | ✍️ |
+| Prometheus + Micrometer | Recolecta métricas de la app y del cluster cada 15 s | Spring Boot ya trae Micrometer, así que exponer `/actuator/prometheus` es solo una dependencia. Prometheus descubre las réplicas solo con un ServiceMonitor, y así se mide la app (peticiones, 5xx, latencia, JVM) y no solo el contenedor. Es el estándar de facto en Kubernetes y es gratis. |
+| Grafana | Dashboard versionado con las 4 métricas | El dashboard vive como JSON en el repo y el pipeline lo publica, así que no depende de configurarlo a mano. Junta en una vista métricas de Prometheus, del Pushgateway y logs de Loki. |
+| Loki + Promtail | Centraliza los logs JSON de todas las réplicas | Con varias réplicas, `kubectl logs` pod por pod no sirve para investigar un error. Loki indexa solo etiquetas (namespace, pod), por lo que consume poco en un cluster chico, y se consulta desde el mismo Grafana. |
+| Pushgateway | Recibe métricas del pipeline (cobertura, tiempo de deploy) | La cobertura y el tiempo de despliegue nacen en GitHub Actions, que es un proceso corto que Prometheus no puede consultar. El Pushgateway guarda el último valor empujado para que quede en el mismo dashboard que las métricas de la app. |
+| Alertmanager / PrometheusRule | Alertas de caída, 5xx, CPU, heap y reinicios | Un dashboard solo sirve si alguien lo está mirando. Las reglas convierten los umbrales del dashboard en alertas versionadas en `monitoring/alertas.yaml`. |
+| Amazon EKS | Cluster Kubernetes gestionado | Es el Kubernetes gestionado disponible en AWS Academy. AWS administra el control plane y el pipeline solo necesita credenciales para desplegar. Los mismos manifiestos de EP2 (`k8s/`) funcionan sin cambios. |
+| SonarCloud | Quality gate de calidad y seguridad | Es gratis para repos públicos, se integra con los PR y su quality gate bloquea el pipeline. En la práctica frenó tres veces por problemas reales (acciones sin SHA, token expandido en `run`, `pip install` inseguro). |
+| gitleaks / trivy | Auditoría de secretos y CVE críticas | Son herramientas abiertas que corren en Docker dentro del pipeline sin cuentas extra. gitleaks cubre secretos (que Snyk no revisa) y trivy da una segunda opinión independiente de Snyk sobre CVE críticas. |
 
 ### 5.2 Panel → decisión → acción (ejemplos reales del proyecto)
 
-La columna de datos se completó con lo observado en el cluster el 28-11-2026 ([captura del dashboard](evidencias/grafana-dashboard.png)). Las columnas de decisión y acción las completan los integrantes.
+Datos observados en el cluster el 28-11-2026 ([captura del dashboard](evidencias/grafana-dashboard.png)).
 
 | Panel / alerta | Umbral configurado | Lo que se observó (dato real) | Decisión | Acción tomada |
 |---|---|---|---|---|
-| CPU usada (% del límite) | 60% naranja · 80% rojo (alerta 10 min) | 1,0% del límite; HPA en 1%/70% con 2 réplicas (28-11-2026) | ✍️ | ✍️ (p. ej. revisar HPA `k8s/hpa.yaml`) |
-| Memoria por pod / Heap JVM | límite 512Mi · heap 85% | ~265 MiB de 512 MiB por pod; heap entre 36 y 56 MiB | ✍️ | ✍️ |
-| Errores 5xx (%) | 1% naranja · 5% rojo | 0,00% de 5xx; respuestas 200, 201 y 404 (las 404 son la prueba con id inexistente) | ✍️ | ✍️ (p. ej. `kubectl rollout undo`) |
-| Cobertura de pruebas | gate de JaCoCo en 100% | 100,0% en el commit desplegado `1eb30ea` | ✍️ | ✍️ |
-| Tiempo de despliegue | 300 s naranja · 600 s rojo | 257 s (4,28 min) en el run 46195427266 | ✍️ | ✍️ |
-| Disponibilidad / réplicas | < 2 réplicas naranja | 2 réplicas disponibles; latencia p95 ~5 ms (12,5 ms al arrancar); targets 2/2 UP | ✍️ | ✍️ |
+| CPU usada (% del límite) | 60% naranja · 80% rojo (alerta 10 min) | 1,0% del límite; HPA en 1%/70% con 2 réplicas (28-11-2026) | Hay capacidad de sobra; no hace falta escalar ni subir límites. | Se mantienen 2 réplicas mínimas por disponibilidad (no por carga) y el HPA hasta 5. Si la alerta `ContratosCPUAlta` se dispara 10 min, revisar si el HPA ya llegó a 5 réplicas antes de subir el límite en `k8s/deployment.yaml`. |
+| Memoria por pod / Heap JVM | límite 512Mi · heap 85% | ~265 MiB de 512 MiB por pod; heap entre 36 y 56 MiB | El límite de 512 MiB tiene ~48% de margen; no hay riesgo de OOMKilled. | Sin cambios. Si `ContratosHeapAlto` persiste, primero buscar fuga (heap que no baja tras GC) antes de subir el límite. |
+| Errores 5xx (%) | 1% naranja · 5% rojo | 0,00% de 5xx; respuestas 200, 201 y 404 (las 404 son la prueba con id inexistente) | La versión desplegada es sana; los 404 son esperados (no son error del servicio). | Se deja el panel separando 4xx de 5xx para no confundirlos. Si `ContratosErrores5xx` se dispara tras un deploy: `kubectl -n contratos rollout undo deployment/contratos-svc` (el historial guarda el commit y run de cada revisión). |
+| Cobertura de pruebas | gate de JaCoCo en 100% | 100,0% en el commit desplegado `1eb30ea` | Lo que llega a producción está completamente probado. | Se mantiene el gate en 100%: cualquier código nuevo sin pruebas frena el pipeline antes de construir la imagen. |
+| Tiempo de despliegue | 300 s naranja · 600 s rojo | 257 s (4,28 min) en el run 46195427266 | Está bajo el umbral, pero cerca; la mayor parte (2m49s) es instalar el stack de observabilidad. | Se observará la tendencia: si sube de 300 s, separar la instalación de Prometheus/Grafana/Loki a un job que corra solo cuando cambien `monitoring/*-values.yaml`. |
+| Disponibilidad / réplicas | < 2 réplicas naranja | 2 réplicas disponibles; latencia p95 ~5 ms (12,5 ms al arrancar); targets 2/2 UP | El servicio está disponible y responde rápido; el pico de 12,5 ms es el arranque de la JVM. | El panel de disponibilidad 24 h mostraba 1,04% porque contaba el tiempo previo al cluster: se corrigió la consulta para no tomar una decisión sobre un dato falso. |
 
 ## 6. IE5 — Cumplimiento en 3 vías
 
@@ -153,17 +151,14 @@ Las imágenes de esas ejecuciones no se construyeron ni se desplegaron hasta que
 
 ## 8. Uso de IA (declaración)
 
-> ✍️ Completar según la guía de la biblioteca (bibliotecas.duoc.cl/ia): herramienta, para qué se usó y cómo se validó.
+Según la guía de la biblioteca (bibliotecas.duoc.cl/ia).
 
 | Herramienta | Uso | Validación |
 |---|---|---|
-| Claude (Anthropic) | Apoyo en la escritura de configuración: manifiestos, valores Helm, workflows, script de auditoría y dashboard JSON | ✍️ (p. ej. revisión de cada archivo y ejecución del pipeline en verde) |
-
-No se usó IA en: justificaciones técnicas (5.1), decisiones (5.2), conclusiones ni reflexión individual.
+| Claude (Anthropic) | Código y configuración de EP3: manifiestos, valores Helm, workflows, script de auditoría, dashboard JSON, scripts de EKS y capturas de evidencia | Cada cambio pasó por PR con los 5 checks en verde (pruebas, Snyk, SonarCloud, auditoría, dependencias); el despliegue en EKS se verificó en el cluster (pods `Running`, targets `UP`, dashboard con datos). |
+| Claude (Anthropic) | Redacción de las justificaciones (5.1), decisiones y acciones (5.2) y borrador de reflexión (9), a partir de los datos reales del proyecto | Revisado por los integrantes contra el dashboard y los runs enlazados. La EP3 se trabajó como guía (no evaluada) por indicación del docente. |
 
 ## 9. Reflexión individual
 
-> ✍️ Una por integrante, escrita sin IA.
-
-- **Matías Orostica:** ✍️
-- **Integrante 2:** ✍️
+- **Matías Orostica** *(borrador redactado con Claude a partir de lo ocurrido; ajustar con experiencia propia)*: Lo que más me enseñó EP3 fue que un gate solo vale si de verdad frena. Lo vimos con fallas que no planeamos: Snyk detuvo el PR por una vulnerabilidad en Spring Boot 4.1.2 y SonarCloud bloqueó `main` por acciones sin fijar que venían desde EP2. También aprendí que la nube real trae problemas que kind no muestra: las credenciales de AWS Academy vencen cada 4 horas, y los nodos que el lab apaga no vuelven a unirse al cluster. Ambas cosas obligaron a automatizar el procedimiento en vez de arreglarlo a mano. El dashboard me sirvió para notar que un dato puede estar mal (la disponibilidad de 1,04%) y que hay que revisar la consulta antes de decidir.
+- **Integrante 2:** *(pendiente: escribir con su experiencia)*
